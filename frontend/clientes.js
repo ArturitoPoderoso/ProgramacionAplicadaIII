@@ -1,6 +1,8 @@
 // Modulo para la administracion de clientes del sistema
 
 let listaClientesCache = [];
+let resultadosAliadosCache = [];
+let _debounceAliadoTimer = null;
 
 // Carga los clientes desde la API y actualiza la tabla y tarjetas de resumen
 async function cargarClientes() {
@@ -76,6 +78,7 @@ function filtrarClientes() {
 
     if (!term) {
         renderizarTablaClientes(listaClientesCache);
+        cerrarResultadosRedAliada();
         return;
     }
 
@@ -87,6 +90,14 @@ function filtrarClientes() {
     });
 
     renderizarTablaClientes(filtrados);
+
+    // Búsqueda automática inteligente si ingresa DNI/RUC completo no encontrado localmente
+    if (filtrados.length === 0 && /^\d{8}$|^\d{11}$/.test(term)) {
+        clearTimeout(_debounceAliadoTimer);
+        _debounceAliadoTimer = setTimeout(() => {
+            buscarEnRedAliada(term, true);
+        }, 450);
+    }
 }
 
 // Ajusta los placeholders y limites segun el tipo de documento seleccionado
@@ -119,6 +130,12 @@ function abrirModalCrearCliente() {
     if (elCorreo) elCorreo.value = '';
     const elDir = document.getElementById('cli-direccion');
     if (elDir) elDir.value = '';
+    const banner = document.getElementById('cli-aliado-info-banner');
+    if (banner) banner.style.display = 'none';
+    const syncWrap = document.getElementById('cli-sync-aliado-wrap');
+    if (syncWrap) syncWrap.style.display = 'flex';
+    const syncChk = document.getElementById('cli-sync-aliado');
+    if (syncChk) syncChk.checked = false;
     onCambioTipoDocumentoCliente();
 
     if (typeof openModal === 'function') {
@@ -140,6 +157,10 @@ function abrirModalEditarCliente(idCliente) {
     document.getElementById('cli-numero-doc').value = cliente.numero_documento || '';
     document.getElementById('cli-nombre').value = cliente.nombre || cliente.nombres_razon_social || '';
     document.getElementById('cli-telefono').value = cliente.telefono || '';
+    const banner = document.getElementById('cli-aliado-info-banner');
+    if (banner) banner.style.display = 'none';
+    const syncWrap = document.getElementById('cli-sync-aliado-wrap');
+    if (syncWrap) syncWrap.style.display = 'none';
     onCambioTipoDocumentoCliente();
 
     if (typeof openModal === 'function') {
@@ -178,16 +199,19 @@ async function guardarCliente() {
         return;
     }
 
+    const syncChk = document.getElementById('cli-sync-aliado');
+    const isEdit = Boolean(idCliente);
+
     const payload = {
         tipo_documento: tipoDoc,
         numero_documento: numDoc,
         nombre: nombre,
         nombres_razon_social: nombre,
-        telefono: telefono
+        telefono: telefono,
+        sync_aliado: (!isEdit && syncChk) ? syncChk.checked : false
     };
 
     const baseUrl = window.API_BASE_URL || 'http://localhost:8000/api';
-    const isEdit = Boolean(idCliente);
     const url = isEdit ? `${baseUrl}/clientes/${idCliente}` : `${baseUrl}/clientes`;
     const method = isEdit ? 'PUT' : 'POST';
 
@@ -204,7 +228,9 @@ async function guardarCliente() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Error al guardar el cliente');
 
-        if (window.Toast) Toast.success(isEdit ? 'Cliente actualizado con éxito' : 'Cliente registrado con éxito');
+        let successMsg = isEdit ? 'Cliente actualizado con éxito' : 'Cliente registrado con éxito';
+        if (data.sync_msg) successMsg += ` (${data.sync_msg})`;
+        if (window.Toast) Toast.success(successMsg);
 
         if (typeof closeModal === 'function') {
             closeModal('modal-cliente');
@@ -263,3 +289,197 @@ if (window.EventBus) {
         }
     });
 }
+
+
+// ==============================================================================
+// INTEROPERABILIDAD B2B: RED ALIADA (Pepito Rico SaaS)
+// ==============================================================================
+
+function buscarEnRedAliadaManual() {
+    const input = document.getElementById('clientes-search-input');
+    const q = input ? input.value.trim() : '';
+    buscarEnRedAliada(q, false);
+}
+
+async function buscarEnRedAliada(termino, silencioso = false) {
+    const container = document.getElementById('clientes-aliados-container');
+    const tbody = document.getElementById('clientes-aliados-tbody');
+    const btn = document.getElementById('btn-buscar-red-aliada');
+    if (!container || !tbody) return;
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="ph ph-spinner ph-spin"></i> Consultando...';
+    }
+
+    try {
+        const baseUrl = window.API_BASE_URL || 'http://localhost:8000/api';
+        const url = `${baseUrl}/clientes/red-aliada/buscar?q=${encodeURIComponent(termino || '')}`;
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (!res.ok) throw new Error(data.error || 'No se pudo consultar la Red Aliada');
+
+        resultadosAliadosCache = data.items || [];
+
+        if (resultadosAliadosCache.length === 0) {
+            if (!silencioso && window.Toast) {
+                Toast.info('No se encontraron coincidencias en Pepito Rico SaaS.');
+            }
+            if (silencioso) {
+                container.style.display = 'none';
+                return;
+            }
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="4" style="text-align: center; padding: 20px; color: #64748b; font-size: 0.86rem;">
+                        No se encontraron clientes en Pepito Rico SaaS para "${termino || 'búsqueda'}".
+                    </td>
+                </tr>
+            `;
+            container.style.display = 'block';
+            return;
+        }
+
+        const docsLocales = new Set(listaClientesCache.map(c => String(c.numero_documento || '').trim()));
+
+        tbody.innerHTML = resultadosAliadosCache.map((c, idx) => {
+            const yaExiste = docsLocales.has(String(c.numero_documento || '').trim());
+            const badgeColor = c.tipo_documento === 'RUC' ? '#d97706' : '#0284c7';
+            const badgeBg = c.tipo_documento === 'RUC' ? '#fef3c7' : '#e0f2fe';
+            const extraInfo = [c.telefono, c.email, c.direccion].filter(Boolean).join(' • ') || 'Sin datos adicionales';
+
+            return `
+                <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 12px 14px; white-space: nowrap;">
+                        <span style="font-size: 0.72rem; font-weight: 700; padding: 2px 7px; border-radius: 4px; background: ${badgeBg}; color: ${badgeColor}; margin-right: 6px;">
+                            ${c.tipo_documento || 'DNI'}
+                        </span>
+                        <span style="font-family: monospace; font-weight: 700; color: #0f172a;">${c.numero_documento}</span>
+                    </td>
+                    <td style="padding: 12px 14px;">
+                        <div style="font-weight: 700; color: #0f172a;">${c.nombre}</div>
+                        ${c.notas ? `<div style="font-size: 0.75rem; color: #64748b; margin-top: 2px;">${c.notas}</div>` : ''}
+                    </td>
+                    <td style="padding: 12px 14px; font-size: 0.82rem; color: #475569;">${extraInfo}</td>
+                    <td style="padding: 12px 14px; text-align: right; white-space: nowrap;">
+                        ${yaExiste
+                            ? `<span style="background: #dcfce7; color: #166534; font-size: 0.76rem; font-weight: 700; padding: 5px 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;"><i class="ph-bold ph-check"></i> Ya en Jesmi</span>`
+                            : `<button type="button" onclick="importarClienteRedAliada(${idx})" style="background: #16a34a; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                <i class="ph-bold ph-download-simple"></i> Importar a Jesmi
+                               </button>`
+                        }
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        container.style.display = 'block';
+    } catch (err) {
+        console.error('Error consultando Red Aliada:', err);
+        if (!silencioso && window.Toast) Toast.error(err.message);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="ph-bold ph-plugs-connected"></i> Red Aliada';
+        }
+    }
+}
+
+async function importarClienteRedAliada(idx) {
+    const cli = resultadosAliadosCache[idx];
+    if (!cli) return;
+
+    const baseUrl = window.API_BASE_URL || 'http://localhost:8000/api';
+    try {
+        const res = await fetch(`${baseUrl}/clientes/red-aliada/importar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                tipo_documento: cli.tipo_documento,
+                numero_documento: cli.numero_documento,
+                nombre: cli.nombre,
+                telefono: cli.telefono
+            })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Error al importar cliente');
+
+        if (window.Toast) Toast.success(`"${cli.nombre}" importado a Jesmi exitosamente`);
+        await cargarClientes();
+
+        // Actualizar botones en la tabla aliada
+        const input = document.getElementById('clientes-search-input');
+        await buscarEnRedAliada(input ? input.value.trim() : '', true);
+    } catch (err) {
+        console.error('Error importando cliente:', err);
+        if (window.Toast) Toast.error(err.message);
+    }
+}
+
+function cerrarResultadosRedAliada() {
+    const container = document.getElementById('clientes-aliados-container');
+    if (container) container.style.display = 'none';
+}
+
+async function autocompletarDesdeRedAliada() {
+    const inputDoc = document.getElementById('cli-numero-doc');
+    const btn = document.getElementById('btn-autocompletar-aliado');
+    const banner = document.getElementById('cli-aliado-info-banner');
+    const doc = inputDoc ? inputDoc.value.trim() : '';
+
+    if (!doc || doc.length < 8) {
+        if (window.Toast) Toast.warning('Ingresa un DNI (8 dígitos) o RUC (11 dígitos) para consultar.');
+        return;
+    }
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="ph ph-spinner ph-spin"></i>';
+    }
+
+    try {
+        const baseUrl = window.API_BASE_URL || 'http://localhost:8000/api';
+        const res = await fetch(`${baseUrl}/clientes/red-aliada/buscar?q=${encodeURIComponent(doc)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Error consultando Red Aliada');
+
+        const items = data.items || [];
+        if (items.length === 0) {
+            if (banner) banner.style.display = 'none';
+            if (window.Toast) Toast.info('Documento no encontrado en Pepito Rico SaaS.');
+            return;
+        }
+
+        const c = items[0];
+        const elTipo = document.getElementById('cli-tipo-doc');
+        const elNom = document.getElementById('cli-nombre');
+        const elTel = document.getElementById('cli-telefono');
+        const syncChk = document.getElementById('cli-sync-aliado');
+
+        if (elTipo && c.tipo_documento) elTipo.value = c.tipo_documento;
+        if (elNom && c.nombre) elNom.value = c.nombre;
+        if (elTel && c.telefono) elTel.value = c.telefono;
+        if (syncChk) syncChk.checked = false;
+
+        if (banner) {
+            const detalles = [c.email, c.direccion, c.notas].filter(Boolean).join(' • ');
+            banner.innerHTML = `<strong><i class="ph-bold ph-check-circle"></i> Autocompletado desde Pepito Rico SaaS:</strong><br>${detalles || 'Datos cargados correctamente.'}`;
+            banner.style.display = 'block';
+        }
+        if (window.Toast) Toast.success('Datos cargados desde Red Aliada');
+    } catch (err) {
+        if (window.Toast) Toast.error(err.message);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="ph-fill ph-lightning"></i> Aliado';
+        }
+    }
+}
+
+window.buscarEnRedAliadaManual = buscarEnRedAliadaManual;
+window.buscarEnRedAliada = buscarEnRedAliada;
+window.importarClienteRedAliada = importarClienteRedAliada;
+window.cerrarResultadosRedAliada = cerrarResultadosRedAliada;
+window.autocompletarDesdeRedAliada = autocompletarDesdeRedAliada;
