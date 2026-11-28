@@ -43,21 +43,16 @@ def _pepito_request(endpoint_suffix="", method="GET", payload=None, timeout=6):
 
 
 def _normalizar_cliente_pepito(item):
-    """Adapta la estructura JSON de Pepito Rico al formato estándar de Sistema Jesmi."""
+    """Adapta la estructura JSON de Pepito Rico extrayendo únicamente los campos que usa Sistema Jesmi."""
     if not isinstance(item, dict):
         return None
+    nombre = str(item.get("nombreRazonSocial") or "").strip()
     return {
-        "origen": "RED_ALIADA",
-        "aliado_nombre": "Pepito Rico SaaS",
-        "id_externo": item.get("idCliente"),
         "tipo_documento": (item.get("tipoDocumento") or "DNI").upper(),
         "numero_documento": str(item.get("numeroDocumento") or "").strip(),
-        "nombre": str(item.get("nombreRazonSocial") or "").strip(),
-        "nombres_razon_social": str(item.get("nombreRazonSocial") or "").strip(),
-        "telefono": str(item.get("telefono") or "").strip(),
-        "email": item.get("email") or "",
-        "direccion": item.get("direccion") or "",
-        "notas": item.get("notasPreferencia") or ""
+        "nombre": nombre,
+        "nombres_razon_social": nombre,
+        "telefono": str(item.get("telefono") or "").strip()
     }
 
 # Listar clientes mediante Función Almacenada fn_listar_clientes

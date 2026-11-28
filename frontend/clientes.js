@@ -347,7 +347,6 @@ async function buscarEnRedAliada(termino, silencioso = false) {
             const yaExiste = docsLocales.has(String(c.numero_documento || '').trim());
             const badgeColor = c.tipo_documento === 'RUC' ? '#d97706' : '#0284c7';
             const badgeBg = c.tipo_documento === 'RUC' ? '#fef3c7' : '#e0f2fe';
-            const extraInfo = [c.telefono, c.email, c.direccion].filter(Boolean).join(' • ') || 'Sin datos adicionales';
 
             return `
                 <tr style="border-bottom: 1px solid #f1f5f9;">
@@ -357,11 +356,12 @@ async function buscarEnRedAliada(termino, silencioso = false) {
                         </span>
                         <span style="font-family: monospace; font-weight: 700; color: #0f172a;">${c.numero_documento}</span>
                     </td>
-                    <td style="padding: 12px 14px;">
-                        <div style="font-weight: 700; color: #0f172a;">${c.nombre}</div>
-                        ${c.notas ? `<div style="font-size: 0.75rem; color: #64748b; margin-top: 2px;">${c.notas}</div>` : ''}
+                    <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                        ${c.nombre}
                     </td>
-                    <td style="padding: 12px 14px; font-size: 0.82rem; color: #475569;">${extraInfo}</td>
+                    <td style="padding: 12px 14px; font-size: 0.84rem; color: #475569;">
+                        ${c.telefono ? `<i class="ph ph-phone" style="color: #64748b; margin-right: 4px;"></i>${c.telefono}` : '<span style="color:#cbd5e1;">---</span>'}
+                    </td>
                     <td style="padding: 12px 14px; text-align: right; white-space: nowrap;">
                         ${yaExiste
                             ? `<span style="background: #dcfce7; color: #166534; font-size: 0.76rem; font-weight: 700; padding: 5px 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;"><i class="ph-bold ph-check"></i> Ya en Jesmi</span>`
@@ -463,8 +463,7 @@ async function autocompletarDesdeRedAliada() {
         if (syncChk) syncChk.checked = false;
 
         if (banner) {
-            const detalles = [c.email, c.direccion, c.notas].filter(Boolean).join(' • ');
-            banner.innerHTML = `<strong><i class="ph-bold ph-check-circle"></i> Autocompletado desde Pepito Rico SaaS:</strong><br>${detalles || 'Datos cargados correctamente.'}`;
+            banner.innerHTML = `<strong><i class="ph-bold ph-check-circle"></i> Autocompletado desde Pepito Rico SaaS:</strong> Datos cargados (${c.tipo_documento}: ${c.numero_documento}).`;
             banner.style.display = 'block';
         }
         if (window.Toast) Toast.success('Datos cargados desde Red Aliada');

@@ -52,6 +52,11 @@ body {
    ------------------- */
 .sidebar {
     width: 260px;
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
     background-color: var(--sidebar-bg);
     border-right: 1px solid var(--sidebar-border);
     display: flex;
