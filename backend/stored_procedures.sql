@@ -771,7 +771,11 @@ RETURNS TABLE (
     fecha_venta TIMESTAMPTZ,
     estado_registro INT,
     total_items BIGINT,
-    total_unidades BIGINT
+    total_unidades BIGINT,
+    sunat_tipo_comprobante VARCHAR,
+    sunat_serie VARCHAR,
+    sunat_estado VARCHAR,
+    sunat_hash VARCHAR
 )
 LANGUAGE plpgsql
 AS $$
@@ -793,7 +797,11 @@ BEGIN
         v.fecha_venta,
         v.estado_registro,
         COUNT(d.id_detalle)::BIGINT AS total_items,
-        COALESCE(SUM(d.cantidad), 0)::BIGINT AS total_unidades
+        COALESCE(SUM(d.cantidad), 0)::BIGINT AS total_unidades,
+        v.sunat_tipo_comprobante,
+        v.sunat_serie,
+        v.sunat_estado,
+        v.sunat_hash
     FROM ventas v
     LEFT JOIN usuarios u ON u.id_usuario = v.id_usuario
     LEFT JOIN sedes s ON s.id_sede = v.id_sede
@@ -831,7 +839,11 @@ RETURNS TABLE (
     cliente_nombre VARCHAR,
     cliente_doc VARCHAR,
     fecha_venta TIMESTAMPTZ,
-    estado_registro INT
+    estado_registro INT,
+    sunat_tipo_comprobante VARCHAR,
+    sunat_serie VARCHAR,
+    sunat_estado VARCHAR,
+    sunat_hash VARCHAR
 )
 LANGUAGE plpgsql
 AS $$
@@ -852,7 +864,11 @@ BEGIN
         v.cliente_nombre,
         v.cliente_doc,
         v.fecha_venta,
-        v.estado_registro
+        v.estado_registro,
+        v.sunat_tipo_comprobante,
+        v.sunat_serie,
+        v.sunat_estado,
+        v.sunat_hash
     FROM ventas v
     LEFT JOIN usuarios u ON u.id_usuario = v.id_usuario
     LEFT JOIN sedes s ON s.id_sede = v.id_sede
@@ -1966,3 +1982,44 @@ BEGIN
         ALTER TABLE proformas ADD CONSTRAINT fk_proformas_cliente FOREIGN KEY (id_cliente) REFERENCES clientes(id_cliente) ON DELETE SET NULL;
     END IF;
 END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- 14. TRAZABILIDAD FISCAL ELECTRONICA SUNAT (COLUMNAS Y STORED PROCEDURE)
+-- -----------------------------------------------------------------------------
+ALTER TABLE ventas ADD COLUMN IF NOT EXISTS sunat_cpe_id INT;
+ALTER TABLE ventas ADD COLUMN IF NOT EXISTS sunat_tipo_comprobante VARCHAR(40);
+ALTER TABLE ventas ADD COLUMN IF NOT EXISTS sunat_serie VARCHAR(30);
+ALTER TABLE ventas ADD COLUMN IF NOT EXISTS sunat_estado VARCHAR(30);
+ALTER TABLE ventas ADD COLUMN IF NOT EXISTS sunat_hash VARCHAR(150);
+ALTER TABLE ventas ADD COLUMN IF NOT EXISTS sunat_xml_path VARCHAR(255);
+ALTER TABLE ventas ADD COLUMN IF NOT EXISTS sunat_cdr_path VARCHAR(255);
+
+DROP PROCEDURE IF EXISTS sp_actualizar_sunat_venta(INT, INT, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR);
+CREATE OR REPLACE PROCEDURE sp_actualizar_sunat_venta(
+    p_id_venta INT,
+    p_cpe_id INT,
+    p_tipo_comprobante VARCHAR,
+    p_serie VARCHAR,
+    p_estado VARCHAR,
+    p_hash VARCHAR,
+    p_xml_path VARCHAR,
+    p_cdr_path VARCHAR,
+    INOUT o_mensaje VARCHAR DEFAULT 'OK'
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE ventas
+    SET sunat_cpe_id = p_cpe_id,
+        sunat_tipo_comprobante = p_tipo_comprobante,
+        sunat_serie = p_serie,
+        sunat_estado = p_estado,
+        sunat_hash = p_hash,
+        sunat_xml_path = p_xml_path,
+        sunat_cdr_path = p_cdr_path
+    WHERE id_venta = p_id_venta;
+
+    o_mensaje := 'Datos SUNAT actualizados en venta';
+END;
+$$;

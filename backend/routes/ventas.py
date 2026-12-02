@@ -39,6 +39,7 @@ def create_venta():
 
         # Preparar detalles y calcular total
         detalles_sp = []
+        detalles_sunat = []
         subtotal_acumulado = 0.0
         for det in detalles:
             pu = float(det["precio_unitario"])
@@ -52,6 +53,13 @@ def create_venta():
                 "precio_unitario": pu,
                 "descuento_unitario": du,
                 "subtotal": round(sub, 2)
+            })
+            detalles_sunat.append({
+                "id_producto": int(det["id_producto"]),
+                "nombre": str(det.get("nombre") or det.get("producto_nombre") or f"Producto {det['id_producto']}").strip(),
+                "cantidad": cant,
+                "precio_unitario": pu,
+                "descuento_unitario": du
             })
 
         total_venta = round(max(0.0, subtotal_acumulado), 2)
@@ -99,41 +107,62 @@ def create_venta():
         mensaje_sp = sp_res[1] if sp_res and len(sp_res) > 1 else "Venta procesada exitosamente"
 
         # 3. Emisión Electrónica SUNAT integrada mediante microservicio oficial
-        sunat_info = {}
+        sunat_info = {"emitido": False}
+        sunat_serie = None
+        sunat_hash = None
+        sunat_estado = None
+        tipo_comprobante = "FACTURA ELECTRÓNICA" if (cliente_doc and len(cliente_doc) == 11) else "BOLETA ELECTRÓNICA"
+
         try:
-            sunat_tipo = "01" if (cliente_doc and len(cliente_doc) == 11) else "03"
             payload_sunat = {
-                "tipo_comprobante": sunat_tipo,
-                "serie": "F001" if sunat_tipo == "01" else "B001",
-                "cliente_tipo_doc": "6" if sunat_tipo == "01" else "1",
-                "cliente_num_doc": cliente_doc if cliente_doc else "00000000",
-                "cliente_razon_social": cliente_nombre,
-                "cliente_direccion": "Lima, Perú",
+                "cliente_doc": cliente_doc,
+                "cliente_nombre": cliente_nombre,
+                "cliente_telefono": cliente_tel,
                 "metodo_pago": data.get("metodo_pago", "Efectivo"),
-                "detalles": [
-                    {
-                        "codigo_producto": f"PROD-{d['id_producto']}",
-                        "descripcion": f"Producto ID {d['id_producto']}",
-                        "unidad_medida": "NIU",
-                        "cantidad": d["cantidad"],
-                        "precio_unitario": d["precio_unitario"],
-                        "descuento_unitario": d.get("descuento_unitario", 0.0),
-                        "subtotal": d["subtotal"]
-                    }
-                    for d in detalles_sp
-                ]
+                "detalles": detalles_sunat
             }
             res_sunat = emitir_comprobante_sunat(payload_sunat)
-            if res_sunat and not res_sunat.get("error"):
+            if res_sunat and res_sunat.get("success"):
+                sunat_serie = res_sunat.get("serie_numero")
+                sunat_hash = res_sunat.get("codigo_hash")
+                sunat_estado = res_sunat.get("estado_sunat")
+                tipo_comprobante = res_sunat.get("tipo_comprobante") or tipo_comprobante
+
                 sunat_info = {
                     "emitido": True,
-                    "numero_completo": res_sunat.get("numero_completo"),
-                    "hash_cpe": res_sunat.get("hash_cpe"),
-                    "codigo_qr": res_sunat.get("codigo_qr"),
-                    "estado_sunat": res_sunat.get("estado_sunat"),
-                    "pdf_url": res_sunat.get("pdf_url"),
-                    "xml_url": res_sunat.get("xml_url")
+                    "cpe_id": res_sunat.get("cpe_id"),
+                    "tipo_comprobante": tipo_comprobante,
+                    "serie_numero": sunat_serie,
+                    "estado_sunat": sunat_estado,
+                    "codigo_hash": sunat_hash,
+                    "xml_path": res_sunat.get("xml_path"),
+                    "cdr_path": res_sunat.get("cdr_path")
                 }
+
+                # 4. Persistir trazabilidad SUNAT en Supabase vía Stored Procedure
+                if id_venta_generada:
+                    try:
+                        db.execute(
+                            text("""
+                                CALL sp_actualizar_sunat_venta(
+                                    :id_venta, :cpe_id, :tipo, :serie, :estado, :hash, :xml, :cdr, NULL
+                                )
+                            """),
+                            {
+                                "id_venta": id_venta_generada,
+                                "cpe_id": res_sunat.get("cpe_id"),
+                                "tipo": tipo_comprobante,
+                                "serie": sunat_serie,
+                                "estado": sunat_estado,
+                                "hash": sunat_hash,
+                                "xml": res_sunat.get("xml_path"),
+                                "cdr": res_sunat.get("cdr_path")
+                            }
+                        )
+                        db.commit()
+                    except Exception as e_sp_sunat:
+                        db.rollback()
+                        print(f"[Warn sp_actualizar_sunat_venta]: {e_sp_sunat}")
             else:
                 sunat_info = {"emitido": False, "error": res_sunat.get("error", "Error SUNAT")}
         except Exception as e_sunat:
@@ -144,6 +173,10 @@ def create_venta():
             "id_venta": id_venta_generada,
             "correlativo": correlativo,
             "total": total_venta,
+            "sunat_serie": sunat_serie,
+            "sunat_hash": sunat_hash,
+            "sunat_estado": sunat_estado,
+            "tipo_comprobante": tipo_comprobante,
             "sunat": sunat_info
         }), 201
 
@@ -221,7 +254,11 @@ def get_ventas():
                 "id_cliente": r.id_cliente,
                 "sede": r.sede_nombre or "Sede Central",
                 "id_sede": r.id_sede,
-                "id_usuario": r.id_usuario
+                "id_usuario": r.id_usuario,
+                "sunat_serie": getattr(r, "sunat_serie", None),
+                "sunat_estado": getattr(r, "sunat_estado", None),
+                "sunat_hash": getattr(r, "sunat_hash", None),
+                "tipo_comprobante": getattr(r, "sunat_tipo_comprobante", None)
             })
 
         top_vendedor = max(vendedores_conteo, key=vendedores_conteo.get) if vendedores_conteo else "N/A"
@@ -299,6 +336,10 @@ def get_detalle_venta(id_venta):
             "sede_nombre": cab.sede_nombre or "Sede Central",
             "sede_direccion": cab.sede_direccion or "Av. Central 123",
             "sede_telefono": "01-1234567",
+            "sunat_serie": getattr(cab, "sunat_serie", None),
+            "sunat_estado": getattr(cab, "sunat_estado", None),
+            "sunat_hash": getattr(cab, "sunat_hash", None),
+            "tipo_comprobante": getattr(cab, "sunat_tipo_comprobante", None),
             "detalles": detalles_res
         }
         return jsonify(data), 200

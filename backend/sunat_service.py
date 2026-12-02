@@ -5,13 +5,19 @@ import urllib.error
 from datetime import datetime
 
 SUNAT_API_URL = os.getenv("SUNAT_API_URL", "https://jesmi-facturacion-sunat.onrender.com").rstrip("/")
-SUNAT_API_TOKEN = os.getenv("SUNAT_API_TOKEN", "1|sunat_SUivPi7dYAtEO2rHO8WUOJwyGsqKg3ueY13aYwru4a64dff3")
+SUNAT_API_TOKEN = os.getenv("SUNAT_API_TOKEN", "")
 
 def emitir_comprobante_sunat(venta_data):
     """
     Envía una venta procesada al microservicio SUNAT Facturación.
     Genera Boleta (B001) o Factura (F001) y la envía a SUNAT.
     """
+    if not SUNAT_API_TOKEN:
+        return {
+            "success": False,
+            "error": "SUNAT_API_TOKEN no configurado en variables de entorno"
+        }
+
     try:
         cliente_doc = str(venta_data.get("cliente_doc") or "").strip()
         cliente_nombre = str(venta_data.get("cliente_nombre") or "Cliente General").strip()
@@ -80,7 +86,7 @@ def emitir_comprobante_sunat(venta_data):
             method="POST"
         )
         
-        with urllib.request.urlopen(req_store, timeout=12) as resp_store:
+        with urllib.request.urlopen(req_store, timeout=25) as resp_store:
             res_json = json.loads(resp_store.read().decode("utf-8"))
             cpe_data = res_json.get("data", {})
             cpe_id = cpe_data.get("id")
@@ -98,7 +104,7 @@ def emitir_comprobante_sunat(venta_data):
                 },
                 method="POST"
             )
-            with urllib.request.urlopen(req_send, timeout=15) as resp_send:
+            with urllib.request.urlopen(req_send, timeout=25) as resp_send:
                 res_send_json = json.loads(resp_send.read().decode("utf-8"))
                 send_data = res_send_json.get("data", {})
                 
@@ -124,6 +130,13 @@ def emitir_comprobante_sunat(venta_data):
                 "error_sunat": str(e_send)
             }
 
+    except urllib.error.HTTPError as he:
+        err_body = he.read().decode("utf-8", errors="ignore")
+        print(f"[SUNAT HTTP Error {he.code}]: {err_body}")
+        return {
+            "success": False,
+            "error": f"HTTP {he.code}: {err_body[:200]}"
+        }
     except Exception as e:
         print(f"[SUNAT Service Error]: {e}")
         return {
