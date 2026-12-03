@@ -1197,7 +1197,10 @@ RETURNS TABLE (
     numero_documento VARCHAR,
     nombre VARCHAR,
     telefono VARCHAR,
-    fecha_registro TIMESTAMPTZ
+    fecha_registro TIMESTAMPTZ,
+    origen VARCHAR,
+    sistema_origen VARCHAR,
+    fecha_sincronizacion TIMESTAMPTZ
 )
 LANGUAGE plpgsql
 AS $$
@@ -1209,7 +1212,10 @@ BEGIN
         c.numero_documento,
         c.nombre,
         c.telefono,
-        c.fecha_registro
+        c.fecha_registro,
+        COALESCE(c.origen, 'LOCAL')::VARCHAR AS origen,
+        COALESCE(c.sistema_origen, 'SISTEMA_JESMI')::VARCHAR AS sistema_origen,
+        c.fecha_sincronizacion
     FROM clientes c
     WHERE c.estado_registro = 1
       AND (
@@ -2021,5 +2027,188 @@ BEGIN
     WHERE id_venta = p_id_venta;
 
     o_mensaje := 'Datos SUNAT actualizados en venta';
+END;
+$$;
+
+
+-- -----------------------------------------------------------------------------
+-- 15. INTEROPERABILIDAD ETL MASIVA, DISTINCION DE ORIGEN Y AUDITORIA DE APIS
+-- -----------------------------------------------------------------------------
+ALTER TABLE clientes ADD COLUMN IF NOT EXISTS origen VARCHAR(30) DEFAULT 'LOCAL';
+ALTER TABLE clientes ADD COLUMN IF NOT EXISTS sistema_origen VARCHAR(80) DEFAULT 'SISTEMA_JESMI';
+ALTER TABLE clientes ADD COLUMN IF NOT EXISTS fecha_sincronizacion TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS auditoria_apis (
+    id_log SERIAL PRIMARY KEY,
+    api_nombre VARCHAR(80) NOT NULL,
+    endpoint VARCHAR(255) NOT NULL,
+    metodo VARCHAR(20) NOT NULL,
+    estado_http INT,
+    exito BOOLEAN DEFAULT TRUE,
+    tiempo_ms DOUBLE PRECISION DEFAULT 0.0,
+    registros_procesados INT DEFAULT 0,
+    mensaje_resultado TEXT,
+    usuario_ejecutor VARCHAR(100) DEFAULT 'Sistema',
+    fecha_ejecucion TIMESTAMPTZ DEFAULT NOW()
+);
+
+DROP PROCEDURE IF EXISTS sp_sincronizar_clientes_externos(VARCHAR, JSONB, INT, INT, VARCHAR);
+CREATE OR REPLACE PROCEDURE sp_sincronizar_clientes_externos(
+    p_sistema_origen VARCHAR,
+    p_detalles JSONB,
+    INOUT o_insertados INT DEFAULT 0,
+    INOUT o_actualizados INT DEFAULT 0,
+    INOUT o_mensaje VARCHAR DEFAULT 'OK'
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_item JSONB;
+    v_tipo VARCHAR(20);
+    v_doc VARCHAR(30);
+    v_nom VARCHAR(200);
+    v_tel VARCHAR(30);
+    v_id_existente INT;
+    v_origen_existente VARCHAR(30);
+BEGIN
+    o_insertados := 0;
+    o_actualizados := 0;
+
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_detalles)
+    LOOP
+        v_tipo := UPPER(COALESCE(NULLIF(TRIM(v_item->>'tipo_documento'), ''), 'DNI'));
+        v_doc := TRIM(COALESCE(v_item->>'numero_documento', ''));
+        v_nom := TRIM(COALESCE(v_item->>'nombre', ''));
+        v_tel := TRIM(COALESCE(v_item->>'telefono', ''));
+
+        IF v_doc <> '' AND v_nom <> '' THEN
+            SELECT id_cliente, COALESCE(origen, 'LOCAL')
+            INTO v_id_existente, v_origen_existente
+            FROM clientes
+            WHERE numero_documento = v_doc
+            LIMIT 1;
+
+            IF v_id_existente IS NULL THEN
+                INSERT INTO clientes (
+                    tipo_documento, numero_documento, nombre, telefono,
+                    estado_registro, fecha_registro, origen, sistema_origen, fecha_sincronizacion
+                ) VALUES (
+                    v_tipo, v_doc, v_nom, v_tel,
+                    1, NOW(), 'RED_ALIADA', p_sistema_origen, NOW()
+                );
+                o_insertados := o_insertados + 1;
+            ELSIF v_origen_existente = 'RED_ALIADA' THEN
+                UPDATE clientes
+                SET tipo_documento = v_tipo,
+                    nombre = v_nom,
+                    telefono = CASE WHEN v_tel <> '' THEN v_tel ELSE telefono END,
+                    estado_registro = 1,
+                    fecha_sincronizacion = NOW()
+                WHERE id_cliente = v_id_existente;
+                o_actualizados := o_actualizados + 1;
+            END IF;
+        END IF;
+    END LOOP;
+
+    o_mensaje := 'Sincronizacion completada: ' || o_insertados || ' nuevos, ' || o_actualizados || ' actualizados.';
+END;
+$$;
+
+DROP PROCEDURE IF EXISTS sp_registrar_auditoria_api(VARCHAR, VARCHAR, VARCHAR, INT, BOOLEAN, DOUBLE PRECISION, INT, TEXT, VARCHAR, INT);
+CREATE OR REPLACE PROCEDURE sp_registrar_auditoria_api(
+    p_api_nombre VARCHAR,
+    p_endpoint VARCHAR,
+    p_metodo VARCHAR,
+    p_estado_http INT,
+    p_exito BOOLEAN,
+    p_tiempo_ms DOUBLE PRECISION,
+    p_registros INT,
+    p_mensaje TEXT,
+    p_usuario VARCHAR DEFAULT 'Sistema',
+    INOUT o_id_log INT DEFAULT NULL
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    INSERT INTO auditoria_apis (
+        api_nombre, endpoint, metodo, estado_http, exito,
+        tiempo_ms, registros_procesados, mensaje_resultado, usuario_ejecutor, fecha_ejecucion
+    ) VALUES (
+        p_api_nombre, p_endpoint, p_metodo, p_estado_http, p_exito,
+        ROUND(COALESCE(p_tiempo_ms, 0)::NUMERIC, 2)::DOUBLE PRECISION,
+        COALESCE(p_registros, 0), p_mensaje, COALESCE(NULLIF(TRIM(p_usuario), ''), 'Sistema'), NOW()
+    )
+    RETURNING id_log INTO o_id_log;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS fn_listar_auditoria_apis(VARCHAR, INT);
+CREATE OR REPLACE FUNCTION fn_listar_auditoria_apis(
+    p_api_nombre VARCHAR DEFAULT NULL,
+    p_limit INT DEFAULT 50
+)
+RETURNS TABLE (
+    id_log INT,
+    api_nombre VARCHAR,
+    endpoint VARCHAR,
+    metodo VARCHAR,
+    estado_http INT,
+    exito BOOLEAN,
+    tiempo_ms DOUBLE PRECISION,
+    registros_procesados INT,
+    mensaje_resultado TEXT,
+    usuario_ejecutor VARCHAR,
+    fecha_ejecucion TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT 
+        a.id_log,
+        a.api_nombre,
+        a.endpoint,
+        a.metodo,
+        a.estado_http,
+        a.exito,
+        a.tiempo_ms,
+        a.registros_procesados,
+        a.mensaje_resultado,
+        a.usuario_ejecutor,
+        a.fecha_ejecucion
+    FROM auditoria_apis a
+    WHERE (p_api_nombre IS NULL OR p_api_nombre = '' OR a.api_nombre = p_api_nombre)
+    ORDER BY a.fecha_ejecucion DESC
+    LIMIT COALESCE(p_limit, 50);
+END;
+$$;
+
+DROP FUNCTION IF EXISTS fn_metricas_apis(VARCHAR);
+CREATE OR REPLACE FUNCTION fn_metricas_apis(p_api_nombre VARCHAR DEFAULT NULL)
+RETURNS TABLE (
+    total_llamadas BIGINT,
+    llamadas_exitosas BIGINT,
+    llamadas_fallidas BIGINT,
+    tasa_exito DOUBLE PRECISION,
+    latencia_promedio_ms DOUBLE PRECISION,
+    total_registros_sincronizados BIGINT,
+    ultima_ejecucion TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT 
+        COUNT(*)::BIGINT AS total_llamadas,
+        COUNT(*) FILTER (WHERE exito = TRUE)::BIGINT AS llamadas_exitosas,
+        COUNT(*) FILTER (WHERE exito = FALSE)::BIGINT AS llamadas_fallidas,
+        CASE WHEN COUNT(*) > 0 
+             THEN ROUND((COUNT(*) FILTER (WHERE exito = TRUE)::NUMERIC * 100.0) / COUNT(*), 1)::DOUBLE PRECISION 
+             ELSE 100.0 END AS tasa_exito,
+        COALESCE(ROUND(AVG(tiempo_ms)::NUMERIC, 1), 0.0)::DOUBLE PRECISION AS latencia_promedio_ms,
+        COALESCE(SUM(registros_procesados), 0)::BIGINT AS total_registros_sincronizados,
+        MAX(fecha_ejecucion) AS ultima_ejecucion
+    FROM auditoria_apis
+    WHERE (p_api_nombre IS NULL OR p_api_nombre = '' OR api_nombre = p_api_nombre);
 END;
 $$;

@@ -3,6 +3,7 @@
 let listaClientesCache = [];
 let resultadosAliadosCache = [];
 let _debounceAliadoTimer = null;
+let filtroOrigenClientes = 'TODOS';
 
 // Carga los clientes desde la API y actualiza la tabla y tarjetas de resumen
 async function cargarClientes() {
@@ -28,7 +29,7 @@ function renderizarTablaClientes(clientes) {
     if (!clientes || clientes.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="3" style="text-align: center; padding: 40px; color: #94a3b8;">
+                <td colspan="4" style="text-align: center; padding: 40px; color: #94a3b8;">
                     <i class="ph-fill ph-users" style="font-size: 2.2rem; display: block; margin-bottom: 8px;"></i>
                     No se encontraron clientes registrados.
                 </td>
@@ -40,6 +41,11 @@ function renderizarTablaClientes(clientes) {
     tbody.innerHTML = clientes.map(c => {
         const badgeColor = c.tipo_documento === 'RUC' ? '#d97706' : '#0284c7';
         const badgeBg = c.tipo_documento === 'RUC' ? '#fef3c7' : '#e0f2fe';
+        const esExterno = (c.origen === 'RED_ALIADA');
+        const origenBadge = esExterno
+            ? `<span title="Sincronizado: ${c.fecha_sincronizacion || 'Reciente'}" style="background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; font-size: 0.74rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px;"><i class="ph-bold ph-globe"></i> ${c.sistema_origen || 'Pepito Rico'}</span>`
+            : `<span style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 0.74rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px;"><i class="ph-bold ph-storefront"></i> Local (Jesmi)</span>`;
+
         return `
             <tr style="border-bottom: 1px solid #f1f5f9; transition: background 0.15s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='white'">
                 <td style="padding: 14px 16px;">
@@ -53,6 +59,9 @@ function renderizarTablaClientes(clientes) {
                 </td>
                 <td style="padding: 14px 16px; color: #475569; font-size: 0.88rem;">
                     ${c.telefono ? `<i class="ph ph-phone" style="color: #64748b; margin-right: 4px;"></i>${c.telefono}` : '<span style="color:#cbd5e1;">---</span>'}
+                </td>
+                <td style="padding: 14px 16px; white-space: nowrap;">
+                    ${origenBadge}
                 </td>
             </tr>
         `;
@@ -70,19 +79,38 @@ function actualizarEstadisticasClientes(clientes) {
     if (elRuc) elRuc.innerText = clientes.filter(c => c.tipo_documento === 'RUC').length;
 }
 
-// Filtra la tabla localmente segun el texto ingresado en el buscador
+// Filtra la tabla localmente segun el texto ingresado y el origen seleccionado
+function setFiltroOrigenClientes(origen) {
+    filtroOrigenClientes = origen || 'TODOS';
+    ['TODOS', 'LOCAL', 'RED_ALIADA'].forEach(o => {
+        const btn = document.getElementById(`btn-filtro-origen-${o}`);
+        if (!btn) return;
+        if (o === filtroOrigenClientes) {
+            btn.style.background = '#0284c7';
+            btn.style.color = 'white';
+            btn.style.borderColor = '#0284c7';
+        } else {
+            btn.style.background = 'white';
+            btn.style.color = '#475569';
+            btn.style.borderColor = '#cbd5e1';
+        }
+    });
+    filtrarClientes();
+}
+
 function filtrarClientes() {
     const input = document.getElementById('clientes-search-input');
-    if (!input) return;
-    const term = input.value.trim().toLowerCase();
+    const term = input ? input.value.trim().toLowerCase() : '';
 
     if (!term) {
-        renderizarTablaClientes(listaClientesCache);
         cerrarResultadosRedAliada();
-        return;
     }
 
     const filtrados = listaClientesCache.filter(c => {
+        if (filtroOrigenClientes !== 'TODOS' && (c.origen || 'LOCAL') !== filtroOrigenClientes) {
+            return false;
+        }
+        if (!term) return true;
         const nom = (c.nombre || c.nombres_razon_social || '').toLowerCase();
         return (c.numero_documento && c.numero_documento.toLowerCase().includes(term)) ||
                nom.includes(term) ||
@@ -92,7 +120,7 @@ function filtrarClientes() {
     renderizarTablaClientes(filtrados);
 
     // Búsqueda automática inteligente si ingresa DNI/RUC completo no encontrado localmente
-    if (filtrados.length === 0 && /^\d{8}$|^\d{11}$/.test(term)) {
+    if (term && filtrados.length === 0 && /^\d{8}$|^\d{11}$/.test(term)) {
         clearTimeout(_debounceAliadoTimer);
         _debounceAliadoTimer = setTimeout(() => {
             buscarEnRedAliada(term, true);
@@ -482,3 +510,122 @@ window.buscarEnRedAliada = buscarEnRedAliada;
 window.importarClienteRedAliada = importarClienteRedAliada;
 window.cerrarResultadosRedAliada = cerrarResultadosRedAliada;
 window.autocompletarDesdeRedAliada = autocompletarDesdeRedAliada;
+
+
+// ==============================================================================
+// SINCRONIZACIÓN MASIVA (ETL BACKEND) Y MONITOREO / AUDITORÍA DE API
+// ==============================================================================
+
+async function sincronizarMasivoRedAliada(desdeMonitor = false) {
+    const btn = document.getElementById('btn-sync-masivo-aliado');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="ph ph-spinner ph-spin"></i> Sincronizando...';
+    }
+
+    try {
+        const u = JSON.parse(localStorage.getItem('user')) || {};
+        const userName = `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.username || 'Administrador';
+        const baseUrl = window.API_BASE_URL || 'http://localhost:8000/api';
+
+        const res = await fetch(`${baseUrl}/clientes/red-aliada/sincronizar-masivo`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-User': userName
+            }
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Error en sincronización masiva');
+
+        if (window.Toast) {
+            Toast.success(`${data.message} (${data.tiempo_ms} ms)`);
+        }
+
+        await cargarClientes();
+        filtrarClientes();
+        if (desdeMonitor) {
+            await cargarAuditoriaApis();
+        }
+    } catch (err) {
+        console.error('Error sync masivo:', err);
+        if (window.Toast) Toast.error(err.message);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="ph-bold ph-arrows-clockwise"></i> Sincronizar Todo';
+        }
+    }
+}
+
+async function abrirMonitorApiClientes() {
+    if (typeof openModal === 'function') {
+        openModal('modal-monitor-api');
+    } else {
+        const m = document.getElementById('modal-monitor-api');
+        if (m) m.classList.add('active');
+    }
+    await cargarAuditoriaApis();
+}
+
+async function cargarAuditoriaApis() {
+    const tbody = document.getElementById('api-mon-tbody');
+    if (tbody) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:#64748b;">Cargando métricas y trazabilidad...</td></tr>';
+    }
+
+    try {
+        const baseUrl = window.API_BASE_URL || 'http://localhost:8000/api';
+        const res = await fetch(`${baseUrl}/apis/auditoria?api=PEPITO_RICO_CLIENTES&limit=30`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Error cargando auditoría');
+
+        const m = data.metricas || {};
+        const elTot = document.getElementById('api-mon-total');
+        const elExi = document.getElementById('api-mon-exito');
+        const elLat = document.getElementById('api-mon-latencia');
+        const elReg = document.getElementById('api-mon-registros');
+        const elUlt = document.getElementById('api-mon-ultima');
+
+        if (elTot) elTot.textContent = m.total_llamadas ?? 0;
+        if (elExi) elExi.textContent = `${m.tasa_exito ?? 100}%`;
+        if (elLat) elLat.textContent = `${m.latencia_promedio_ms ?? 0} ms`;
+        if (elReg) elReg.textContent = m.total_registros_sincronizados ?? 0;
+        if (elUlt) elUlt.textContent = `Última ejecución: ${m.ultima_ejecucion || 'Nunca'}`;
+
+        const logs = data.logs || [];
+        if (!tbody) return;
+
+        if (logs.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:#94a3b8;">Aún no hay registros de auditoría. Haz clic en "Ejecutar Sync Masivo" o busca en Red Aliada.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = logs.map(l => {
+            const okBadge = l.exito
+                ? `<span style="background:#dcfce7; color:#15803d; padding:2px 7px; border-radius:4px; font-weight:700;">${l.estado_http || 200} OK</span>`
+                : `<span style="background:#fee2e2; color:#b91c1c; padding:2px 7px; border-radius:4px; font-weight:700;">${l.estado_http || 500} ERR</span>`;
+            return `
+                <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 9px 12px; white-space: nowrap; color:#475569;">${l.fecha_ejecucion}</td>
+                    <td style="padding: 9px 12px; font-weight:700; color:#0284c7;">${l.metodo}</td>
+                    <td style="padding: 9px 12px; font-family:monospace; font-size:0.76rem; color:#334155;">${l.endpoint}</td>
+                    <td style="padding: 9px 12px; white-space: nowrap;">${okBadge}</td>
+                    <td style="padding: 9px 12px; font-weight:700; color:#0f172a;">${l.tiempo_ms} ms</td>
+                    <td style="padding: 9px 12px; text-align:center; font-weight:700;">${l.registros_procesados}</td>
+                    <td style="padding: 9px 12px; color:#334155;">${l.mensaje_resultado}</td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        console.error('Error cargando auditoria:', err);
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:20px; color:#dc2626;">${err.message}</td></tr>`;
+        }
+    }
+}
+
+window.setFiltroOrigenClientes = setFiltroOrigenClientes;
+window.sincronizarMasivoRedAliada = sincronizarMasivoRedAliada;
+window.abrirMonitorApiClientes = abrirMonitorApiClientes;
+window.cargarAuditoriaApis = cargarAuditoriaApis;
