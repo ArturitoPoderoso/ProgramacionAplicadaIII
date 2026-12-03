@@ -451,6 +451,7 @@ const CajaModule = {
                 const descUnitItem = propGlobalItem / item.cantidad;
                 return {
                     id_producto: item.id_producto,
+                    nombre: item.nombre,
                     cantidad: item.cantidad,
                     precio_unitario: item.precio_unitario,
                     descuento_unitario: this.round2(descUnitItem)

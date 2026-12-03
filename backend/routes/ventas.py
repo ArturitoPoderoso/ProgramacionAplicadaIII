@@ -172,6 +172,7 @@ def create_venta():
             "message": mensaje_sp,
             "id_venta": id_venta_generada,
             "correlativo": correlativo,
+            "metodo_pago": data.get("metodo_pago", "Efectivo"),
             "total": total_venta,
             "sunat_serie": sunat_serie,
             "sunat_hash": sunat_hash,
