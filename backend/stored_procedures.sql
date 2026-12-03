@@ -2234,3 +2234,60 @@ BEGIN
     o_mensaje := 'Contraseña actualizada correctamente';
 END;
 $$;
+
+
+-- -----------------------------------------------------------------------------
+-- 16. GESTION DE CATALOGO DE PROVEEDORES (ASOCIAR / ACTUALIZAR / DESVINCULAR)
+-- -----------------------------------------------------------------------------
+DROP PROCEDURE IF EXISTS sp_guardar_catalogo_proveedor(INT, INT, DOUBLE PRECISION, VARCHAR, VARCHAR);
+CREATE OR REPLACE PROCEDURE sp_guardar_catalogo_proveedor(
+    p_id_proveedor INT,
+    p_id_producto INT,
+    p_precio_compra DOUBLE PRECISION,
+    p_codigo_proveedor VARCHAR DEFAULT '',
+    INOUT o_mensaje VARCHAR DEFAULT 'OK'
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_id INT;
+BEGIN
+    SELECT id_proveedor_producto INTO v_id
+    FROM proveedor_productos
+    WHERE id_proveedor = p_id_proveedor AND id_producto = p_id_producto
+    LIMIT 1;
+
+    IF v_id IS NULL THEN
+        INSERT INTO proveedor_productos (
+            id_proveedor, id_producto, precio_compra, codigo_proveedor, estado_registro, fecha_registro
+        ) VALUES (
+            p_id_proveedor, p_id_producto, p_precio_compra, COALESCE(p_codigo_proveedor, ''), 1, NOW()
+        );
+        o_mensaje := 'Producto asociado al catálogo del proveedor';
+    ELSE
+        UPDATE proveedor_productos
+        SET precio_compra = p_precio_compra,
+            codigo_proveedor = COALESCE(NULLIF(p_codigo_proveedor, ''), codigo_proveedor),
+            estado_registro = 1
+        WHERE id_proveedor_producto = v_id;
+        o_mensaje := 'Precio pactado actualizado en el catálogo';
+    END IF;
+END;
+$$;
+
+DROP PROCEDURE IF EXISTS sp_eliminar_catalogo_proveedor(INT, INT, VARCHAR);
+CREATE OR REPLACE PROCEDURE sp_eliminar_catalogo_proveedor(
+    p_id_proveedor INT,
+    p_id_producto INT,
+    INOUT o_mensaje VARCHAR DEFAULT 'OK'
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE proveedor_productos
+    SET estado_registro = 0
+    WHERE id_proveedor = p_id_proveedor AND id_producto = p_id_producto;
+
+    o_mensaje := 'Producto desvinculado del proveedor';
+END;
+$$;

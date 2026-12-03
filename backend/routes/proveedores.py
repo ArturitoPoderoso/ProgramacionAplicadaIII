@@ -263,3 +263,60 @@ def get_catalogo_proveedor(id_proveedor):
 
     except Exception as e:
         return jsonify({"error": f"Error al obtener catálogo del proveedor: {str(e)}"}), 500
+
+
+# Asociar o actualizar precio pactado en el catálogo del proveedor mediante Stored Procedure sp_guardar_catalogo_proveedor
+@proveedores_bp.route("/api/proveedores/<int:id_proveedor>/catalogo", methods=["POST"])
+def save_catalogo_proveedor(id_proveedor):
+    user_role = request.headers.get("X-Role", "Administrador")
+    if user_role == "Vendedor":
+        return jsonify({"error": "Acceso denegado"}), 403
+
+    db = get_db()
+    try:
+        data = request.json or {}
+        id_producto = data.get("id_producto")
+        precio_compra = float(data.get("precio_compra") or 0)
+        codigo_prov = str(data.get("codigo_proveedor") or "").strip()
+
+        if not id_producto or precio_compra <= 0:
+            return jsonify({"error": "Producto y precio válido (> 0) son obligatorios."}), 400
+
+        res = db.execute(
+            text("CALL sp_guardar_catalogo_proveedor(:id_prov, :id_prod, :precio, :cod, NULL)"),
+            {
+                "id_prov": id_proveedor,
+                "id_prod": int(id_producto),
+                "precio": precio_compra,
+                "cod": codigo_prov
+            }
+        ).fetchone()
+        db.commit()
+
+        msg = res[0] if res else "Catálogo actualizado con éxito."
+        return jsonify({"message": msg}), 200
+    except Exception as e:
+        db.rollback()
+        return jsonify({"error": f"Error al guardar en catálogo: {str(e)}"}), 500
+
+
+# Desvincular producto del catálogo del proveedor mediante Stored Procedure sp_eliminar_catalogo_proveedor
+@proveedores_bp.route("/api/proveedores/<int:id_proveedor>/catalogo/<int:id_producto>", methods=["DELETE"])
+def delete_catalogo_proveedor(id_proveedor, id_producto):
+    user_role = request.headers.get("X-Role", "Administrador")
+    if user_role == "Vendedor":
+        return jsonify({"error": "Acceso denegado"}), 403
+
+    db = get_db()
+    try:
+        res = db.execute(
+            text("CALL sp_eliminar_catalogo_proveedor(:id_prov, :id_prod, NULL)"),
+            {"id_prov": id_proveedor, "id_prod": id_producto}
+        ).fetchone()
+        db.commit()
+
+        msg = res[0] if res else "Producto desvinculado del catálogo."
+        return jsonify({"message": msg}), 200
+    except Exception as e:
+        db.rollback()
+        return jsonify({"error": f"Error al desvincular producto: {str(e)}"}), 500
