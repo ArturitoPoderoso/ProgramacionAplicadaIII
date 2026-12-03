@@ -57,13 +57,17 @@ def emitir_comprobante_sunat(venta_data):
                 "tip_afe_igv": "10"
             })
 
+        metodo_raw = str(venta_data.get("metodo_pago") or "Contado").lower()
+        forma_pago_sunat = "Credito" if "credito" in metodo_raw or "crédito" in metodo_raw else "Contado"
+
         payload = {
             "company_id": 1,
             "branch_id": 1,
             "serie": serie,
             "fecha_emision": datetime.now().strftime("%Y-%m-%d"),
+            "moneda": "PEN",
             "metodo_envio": "individual",
-            "forma_pago_tipo": venta_data.get("metodo_pago", "Contado"),
+            "forma_pago_tipo": forma_pago_sunat,
             "client": {
                 "tipo_documento": tipo_doc_cli,
                 "numero_documento": cliente_doc,
@@ -118,6 +122,17 @@ def emitir_comprobante_sunat(venta_data):
                     "xml_path": send_data.get("xml_path"),
                     "cdr_path": send_data.get("cdr_path")
                 }
+        except urllib.error.HTTPError as he_send:
+            err_send_body = he_send.read().decode("utf-8", errors="ignore")
+            return {
+                "success": True,
+                "cpe_id": cpe_id,
+                "tipo_comprobante": "FACTURA ELECTRÓNICA" if es_factura else "BOLETA ELECTRÓNICA",
+                "serie_numero": num_completo,
+                "estado_sunat": "PENDIENTE_ENVIO",
+                "codigo_hash": None,
+                "error_sunat": f"HTTP {he_send.code}: {err_send_body[:250]}"
+            }
         except Exception as e_send:
             # Si el envío a SUNAT tarda o falla, el comprobante ya quedó creado en la API
             return {
