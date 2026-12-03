@@ -92,6 +92,28 @@ def get_user_by_id(user_id):
         return jsonify({"error": f"Error al obtener perfil de usuario: {str(e)}"}), 500
 
 
+# Cambio de contraseña propio desde Mi Perfil mediante Stored Procedure sp_cambiar_clave_usuario
+@users_bp.route("/api/users/<int:user_id>/password", methods=["PUT"])
+def update_user_password(user_id):
+    data = request.json or {}
+    new_password = str(data.get("password") or "").strip()
+    if len(new_password) < 4:
+        return jsonify({"error": "La contraseña debe tener al menos 4 caracteres"}), 400
+
+    db = get_db()
+    try:
+        res = db.execute(
+            text("CALL sp_cambiar_clave_usuario(:id_usuario, :clave, NULL)"),
+            {"id_usuario": user_id, "clave": new_password}
+        ).fetchone()
+        db.commit()
+        msg = res[0] if res else "Contraseña actualizada exitosamente"
+        return jsonify({"message": msg}), 200
+    except Exception as e:
+        db.rollback()
+        return jsonify({"error": f"Error al cambiar contraseña: {str(e)}"}), 400
+
+
 # Creación de usuario mediante Stored Procedure sp_guardar_usuario
 @users_bp.route("/api/users", methods=["POST"])
 def create_user():

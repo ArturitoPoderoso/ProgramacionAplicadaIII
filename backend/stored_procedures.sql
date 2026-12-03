@@ -2212,3 +2212,25 @@ BEGIN
     WHERE (p_api_nombre IS NULL OR p_api_nombre = '' OR api_nombre = p_api_nombre);
 END;
 $$;
+
+
+DROP PROCEDURE IF EXISTS sp_cambiar_clave_usuario(INT, VARCHAR, VARCHAR);
+CREATE OR REPLACE PROCEDURE sp_cambiar_clave_usuario(
+    p_id_usuario INT,
+    p_clave VARCHAR,
+    INOUT o_mensaje VARCHAR DEFAULT 'OK'
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM usuarios WHERE id_usuario = p_id_usuario AND estado_registro = 1) THEN
+        RAISE EXCEPTION 'Usuario no encontrado';
+    END IF;
+
+    UPDATE usuarios
+    SET clave = p_clave
+    WHERE id_usuario = p_id_usuario;
+
+    o_mensaje := 'Contraseña actualizada correctamente';
+END;
+$$;

@@ -70,9 +70,14 @@
 
         <div class="modal-body" style="padding: 20px; display: flex; flex-direction: column; gap: 16px; max-height: 75vh; overflow-y: auto;">
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-                <div style="font-size: 0.85rem; color: #475569;">
-                    Servicio monitoreado: <strong style="color: #0f172a;">Pepito Rico SaaS (Clientes B2B)</strong>
-                    <span id="api-mon-ultima" style="margin-left: 10px; font-size: 0.78rem; color: #64748b;">Última ejecución: ---</span>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <button type="button" id="tab-mon-PEPITO_RICO_CLIENTES" onclick="cambiarApiMonitor('PEPITO_RICO_CLIENTES')" style="background: #0284c7; color: white; border: 1px solid #0284c7; padding: 6px 12px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; cursor: pointer;">
+                        👥 API Clientes (Pepito Rico)
+                    </button>
+                    <button type="button" id="tab-mon-SUNAT_FACTURACION" onclick="cambiarApiMonitor('SUNAT_FACTURACION')" style="background: white; color: #475569; border: 1px solid #cbd5e1; padding: 6px 12px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; cursor: pointer;">
+                        🧾 API Facturación SUNAT
+                    </button>
+                    <span id="api-mon-ultima" style="margin-left: 6px; font-size: 0.78rem; color: #64748b;">Última ejecución: ---</span>
                 </div>
                 <div style="display: flex; gap: 8px;">
                     <button type="button" onclick="cargarAuditoriaApis()" style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 7px 12px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; cursor: pointer;">

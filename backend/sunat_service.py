@@ -1,4 +1,5 @@
 import os
+import time
 import json
 import urllib.request
 import urllib.error
@@ -12,12 +13,17 @@ def emitir_comprobante_sunat(venta_data):
     Envía una venta procesada al microservicio SUNAT Facturación.
     Genera Boleta (B001) o Factura (F001) y la envía a SUNAT.
     """
+    t0 = time.perf_counter()
     if not SUNAT_API_TOKEN:
         return {
             "success": False,
-            "error": "SUNAT_API_TOKEN no configurado en variables de entorno"
+            "http_status": 500,
+            "endpoint": "/api/v1/boletas",
+            "tiempo_ms": 0.0,
+            "error": "Falta configurar la llave (SUNAT_API_TOKEN) en el servidor"
         }
 
+    endpoint_store = "/api/v1/boletas"
     try:
         cliente_doc = str(venta_data.get("cliente_doc") or "").strip()
         cliente_nombre = str(venta_data.get("cliente_nombre") or "Cliente General").strip()
@@ -112,49 +118,80 @@ def emitir_comprobante_sunat(venta_data):
                 res_send_json = json.loads(resp_send.read().decode("utf-8"))
                 send_data = res_send_json.get("data", {})
                 
+                ms_total = round((time.perf_counter() - t0) * 1000.0, 2)
+                estado = send_data.get("estado_sunat") or "ACEPTADO"
+                serie_final = send_data.get("numero_completo") or num_completo
+                tipo_txt = "Factura" if es_factura else "Boleta"
                 return {
                     "success": True,
+                    "http_status": 200,
+                    "endpoint": endpoint_store,
+                    "tiempo_ms": ms_total,
                     "cpe_id": cpe_id,
                     "tipo_comprobante": "FACTURA ELECTRÓNICA" if es_factura else "BOLETA ELECTRÓNICA",
-                    "serie_numero": send_data.get("numero_completo") or num_completo,
-                    "estado_sunat": send_data.get("estado_sunat") or "ACEPTADO",
+                    "serie_numero": serie_final,
+                    "estado_sunat": estado,
                     "codigo_hash": send_data.get("codigo_hash"),
                     "xml_path": send_data.get("xml_path"),
-                    "cdr_path": send_data.get("cdr_path")
+                    "cdr_path": send_data.get("cdr_path"),
+                    "mensaje_simple": f"{tipo_txt} {serie_final} emitida y aceptada por SUNAT"
                 }
         except urllib.error.HTTPError as he_send:
+            ms_total = round((time.perf_counter() - t0) * 1000.0, 2)
             err_send_body = he_send.read().decode("utf-8", errors="ignore")
             return {
                 "success": True,
+                "http_status": he_send.code,
+                "endpoint": endpoint_store,
+                "tiempo_ms": ms_total,
                 "cpe_id": cpe_id,
                 "tipo_comprobante": "FACTURA ELECTRÓNICA" if es_factura else "BOLETA ELECTRÓNICA",
                 "serie_numero": num_completo,
                 "estado_sunat": "PENDIENTE_ENVIO",
                 "codigo_hash": None,
-                "error_sunat": f"HTTP {he_send.code}: {err_send_body[:250]}"
+                "error_sunat": f"HTTP {he_send.code}: {err_send_body[:250]}",
+                "mensaje_simple": f"Comprobante {num_completo} creado, pero SUNAT no pudo firmarlo (revisar certificado o servidor SUNAT)"
             }
         except Exception as e_send:
-            # Si el envío a SUNAT tarda o falla, el comprobante ya quedó creado en la API
+            ms_total = round((time.perf_counter() - t0) * 1000.0, 2)
             return {
                 "success": True,
+                "http_status": 504,
+                "endpoint": endpoint_store,
+                "tiempo_ms": ms_total,
                 "cpe_id": cpe_id,
                 "tipo_comprobante": "FACTURA ELECTRÓNICA" if es_factura else "BOLETA ELECTRÓNICA",
                 "serie_numero": num_completo,
                 "estado_sunat": "PENDIENTE_ENVIO",
                 "codigo_hash": None,
-                "error_sunat": str(e_send)
+                "error_sunat": str(e_send),
+                "mensaje_simple": f"Comprobante {num_completo} creado, pero el envío a SUNAT tardó demasiado"
             }
 
     except urllib.error.HTTPError as he:
+        ms_total = round((time.perf_counter() - t0) * 1000.0, 2)
         err_body = he.read().decode("utf-8", errors="ignore")
         print(f"[SUNAT HTTP Error {he.code}]: {err_body}")
+        if he.code == 401:
+            msg_simple = "La llave/token de SUNAT es inválida o venció (HTTP 401)"
+        elif he.code == 422:
+            msg_simple = "Datos inválidos enviados a SUNAT (revisar documento o monto)"
+        else:
+            msg_simple = f"Error en el servidor de SUNAT (HTTP {he.code})"
         return {
             "success": False,
-            "error": f"HTTP {he.code}: {err_body[:200]}"
+            "http_status": he.code,
+            "endpoint": endpoint_store,
+            "tiempo_ms": ms_total,
+            "error": msg_simple
         }
     except Exception as e:
+        ms_total = round((time.perf_counter() - t0) * 1000.0, 2)
         print(f"[SUNAT Service Error]: {e}")
         return {
             "success": False,
-            "error": str(e)
+            "http_status": 503,
+            "endpoint": endpoint_store,
+            "tiempo_ms": ms_total,
+            "error": "El servidor de SUNAT no respondió a tiempo (puede estar dormido o sin conexión)"
         }

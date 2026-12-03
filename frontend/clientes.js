@@ -558,6 +558,26 @@ async function sincronizarMasivoRedAliada(desdeMonitor = false) {
     }
 }
 
+let _apiMonitorActual = 'PEPITO_RICO_CLIENTES';
+
+function cambiarApiMonitor(apiNombre) {
+    _apiMonitorActual = apiNombre || 'PEPITO_RICO_CLIENTES';
+    ['PEPITO_RICO_CLIENTES', 'SUNAT_FACTURACION'].forEach(a => {
+        const btn = document.getElementById(`tab-mon-${a}`);
+        if (!btn) return;
+        if (a === _apiMonitorActual) {
+            btn.style.background = '#0284c7';
+            btn.style.color = 'white';
+            btn.style.borderColor = '#0284c7';
+        } else {
+            btn.style.background = 'white';
+            btn.style.color = '#475569';
+            btn.style.borderColor = '#cbd5e1';
+        }
+    });
+    cargarAuditoriaApis();
+}
+
 async function abrirMonitorApiClientes() {
     if (typeof openModal === 'function') {
         openModal('modal-monitor-api');
@@ -576,7 +596,7 @@ async function cargarAuditoriaApis() {
 
     try {
         const baseUrl = window.API_BASE_URL || 'http://localhost:8000/api';
-        const res = await fetch(`${baseUrl}/apis/auditoria?api=PEPITO_RICO_CLIENTES&limit=30`);
+        const res = await fetch(`${baseUrl}/apis/auditoria?api=${encodeURIComponent(_apiMonitorActual)}&limit=30`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Error cargando auditoría');
 
@@ -628,4 +648,5 @@ async function cargarAuditoriaApis() {
 window.setFiltroOrigenClientes = setFiltroOrigenClientes;
 window.sincronizarMasivoRedAliada = sincronizarMasivoRedAliada;
 window.abrirMonitorApiClientes = abrirMonitorApiClientes;
+window.cambiarApiMonitor = cambiarApiMonitor;
 window.cargarAuditoriaApis = cargarAuditoriaApis;

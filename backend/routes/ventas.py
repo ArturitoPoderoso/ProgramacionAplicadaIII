@@ -165,6 +165,33 @@ def create_venta():
                         print(f"[Warn sp_actualizar_sunat_venta]: {e_sp_sunat}")
             else:
                 sunat_info = {"emitido": False, "error": res_sunat.get("error", "Error SUNAT")}
+
+            # 5. Registrar auditoría de latencia y estado de la API SUNAT en auditoria_apis
+            try:
+                es_ok_aud = bool(res_sunat and res_sunat.get("success") and sunat_estado == "ACEPTADO")
+                msg_aud = (
+                    res_sunat.get("mensaje_simple")
+                    or res_sunat.get("error")
+                    or "Respuesta recibida de SUNAT"
+                )
+                db.execute(
+                    text("CALL sp_registrar_auditoria_api(:api, :ep, :met, :code, :ok, :ms, :regs, :msg, :usr, NULL)"),
+                    {
+                        "api": "SUNAT_FACTURACION",
+                        "ep": res_sunat.get("endpoint") or "/api/v1/boletas",
+                        "met": "POST",
+                        "code": int(res_sunat.get("http_status") or (200 if es_ok_aud else 500)),
+                        "ok": es_ok_aud,
+                        "ms": float(res_sunat.get("tiempo_ms") or 0.0),
+                        "regs": 1 if res_sunat.get("success") else 0,
+                        "msg": str(msg_aud)[:500],
+                        "usr": f"Usuario #{id_usuario}"
+                    }
+                )
+                db.commit()
+            except Exception as e_aud:
+                db.rollback()
+                print(f"[Warn auditoria SUNAT]: {e_aud}")
         except Exception as e_sunat:
             sunat_info = {"emitido": False, "error": str(e_sunat)}
 
