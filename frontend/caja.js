@@ -441,6 +441,7 @@ const CajaModule = {
         const payload = {
             metodo_pago: metodoPago,
             id_usuario: user.id,
+            id_sede: (user && user.id_sede) ? user.id_sede : 1,
             id_cliente: idClienteVal,
             cliente_nombre: clienteNombre,
             cliente_doc: clienteDoc,
@@ -480,7 +481,7 @@ const CajaModule = {
                     descuento_total: descuentoTotal,
                     total: totalCobrado,
                     detalles: copiaCarrito,
-                    sede_nombre: result.sede_nombre || 'Sede Principal',
+                    sede_nombre: result.sede_nombre || (user && user.location) || 'Sede Principal',
                     sede_direccion: result.sede_direccion || 'Av. Central 123, Los Olivos',
                     sede_telefono: result.sede_telefono || '01-1234567',
                     vendedor: result.vendedor || user.first_name || 'Vendedor',

@@ -168,12 +168,31 @@ def create_venta():
         except Exception as e_sunat:
             sunat_info = {"emitido": False, "error": str(e_sunat)}
 
+        # Obtener datos reales de la sede emisora desde fn_listar_sedes()
+        sede_nombre = "Central Los Olivos"
+        sede_direccion = "Av. Central 123, Los Olivos"
+        sede_telefono = "01-1234567"
+        try:
+            sedes_rows = db.execute(text("SELECT * FROM fn_listar_sedes()")).fetchall()
+            for s_row in sedes_rows:
+                if s_row.id_sede == int(id_sede):
+                    sede_nombre = s_row.nombre or sede_nombre
+                    sede_direccion = s_row.direccion or sede_direccion
+                    sede_telefono = s_row.telefono or sede_telefono
+                    break
+        except Exception:
+            pass
+
         return jsonify({
             "message": mensaje_sp,
             "id_venta": id_venta_generada,
             "correlativo": correlativo,
             "metodo_pago": data.get("metodo_pago", "Efectivo"),
             "total": total_venta,
+            "id_sede": int(id_sede),
+            "sede_nombre": sede_nombre,
+            "sede_direccion": sede_direccion,
+            "sede_telefono": sede_telefono,
             "sunat_serie": sunat_serie,
             "sunat_hash": sunat_hash,
             "sunat_estado": sunat_estado,
@@ -322,6 +341,16 @@ def get_detalle_venta(id_venta):
             "subtotal": d.subtotal
         } for d in det_rows]
 
+        sede_tel = "01-1234567"
+        try:
+            sedes_rows = db.execute(text("SELECT * FROM fn_listar_sedes()")).fetchall()
+            for s_row in sedes_rows:
+                if s_row.id_sede == cab.id_sede:
+                    sede_tel = s_row.telefono or sede_tel
+                    break
+        except Exception:
+            pass
+
         data = {
             "id_venta": cab.id_venta,
             "correlativo": cab.correlativo,
@@ -336,7 +365,7 @@ def get_detalle_venta(id_venta):
             "dni": cab.cliente_doc or "",
             "sede_nombre": cab.sede_nombre or "Sede Central",
             "sede_direccion": cab.sede_direccion or "Av. Central 123",
-            "sede_telefono": "01-1234567",
+            "sede_telefono": sede_tel,
             "sunat_serie": getattr(cab, "sunat_serie", None),
             "sunat_estado": getattr(cab, "sunat_estado", None),
             "sunat_hash": getattr(cab, "sunat_hash", None),

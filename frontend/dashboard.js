@@ -684,23 +684,35 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 async function loadUserProfile(userId) {
-    if (!userId) return;
+    const localU = JSON.parse(localStorage.getItem('user')) || {};
+    const targetId = userId || localU.id;
+
+    // Pre-carga inmediata desde localStorage para que nunca salga vacio
+    const setSafe = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = val || '---'; };
+    if (localU.username || localU.first_name) {
+        setSafe('profile-role-lbl', localU.activeRole || localU.role);
+        setSafe('profile-names-val', `${localU.first_name || ''} ${localU.last_name || ''}`.trim());
+        setSafe('profile-username-val', localU.username);
+        setSafe('profile-location-val', localU.location);
+    }
+
+    if (!targetId) return;
     try {
-        const response = await fetch(`${API_URL}/users/${userId}`);
+        const response = await fetch(`${API_URL}/users/${targetId}`);
         if (response.ok) {
             const user = await response.json();
             
-            document.getElementById('profile-email-lbl').innerText = user.email || '---';
-            document.getElementById('profile-phone-lbl').innerText = user.phone || '---';
-            document.getElementById('profile-dni-lbl').innerText = user.dni || '---';
-            document.getElementById('profile-role-lbl').innerText = user.role || '---';
+            setSafe('profile-email-lbl', user.email);
+            setSafe('profile-phone-lbl', user.phone);
+            setSafe('profile-dni-lbl', user.dni);
+            setSafe('profile-role-lbl', localU.activeRole || user.role);
             
-            document.getElementById('profile-names-val').innerText = `${user.first_name} ${user.last_name}`;
-            document.getElementById('profile-username-val').innerText = user.username || '---';
-            document.getElementById('profile-dni-val').innerText = user.dni || '---';
-            document.getElementById('profile-phone-val').innerText = user.phone || '---';
-            document.getElementById('profile-gender-val').innerText = user.gender || '---';
-            document.getElementById('profile-location-val').innerText = user.location || '---';
+            setSafe('profile-names-val', `${user.first_name} ${user.last_name}`);
+            setSafe('profile-username-val', user.username);
+            setSafe('profile-dni-val', user.dni);
+            setSafe('profile-phone-val', user.phone);
+            setSafe('profile-gender-val', user.gender);
+            setSafe('profile-location-val', user.location);
             
             const avatarImg = document.getElementById('profile-avatar');
             if (avatarImg) {

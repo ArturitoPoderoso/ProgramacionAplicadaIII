@@ -184,7 +184,8 @@ const ComprasModule = {
             if (this.productosCatalogoProveedorOC.length === 0) {
                 // Fallback amigable: cargar productos generales de almacén para que el usuario pueda abastecerse
                 try {
-                    const fallbackRes = await fetch(`${this.apiUrl}/productos?sede_id=1`, {
+                    const idSedeFallback = u.id_sede || 1;
+                    const fallbackRes = await fetch(`${this.apiUrl}/productos?sede_id=${idSedeFallback}`, {
                         headers: { 'X-Role': userRole }
                     });
                     if (fallbackRes.ok) {
