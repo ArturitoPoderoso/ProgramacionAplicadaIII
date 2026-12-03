@@ -11,8 +11,8 @@ from database import get_db
 
 clientes_bp = Blueprint("clientes", __name__)
 
-PEPITO_API_URL = os.getenv("PEPITO_API_URL", "https://pepitoricosaas.duckdns.org/api/v1/clientes")
-PEPITO_API_KEY = os.getenv("PEPITO_API_KEY", "tuntunsajur")
+PEPITO_API_URL = os.getenv("PEPITO_API_URL", "https://pepitoricosaas.duckdns.org/api/v1/clientes").rstrip("/")
+PEPITO_API_KEY = os.getenv("PEPITO_API_KEY", "").strip()
 PERU_TZ = timezone(timedelta(hours=-5))
 
 
@@ -56,6 +56,9 @@ def _registrar_auditoria_api(db, api_nombre, endpoint, metodo, estado_http, exit
 
 def _pepito_request(endpoint_suffix="", method="GET", payload=None, timeout=8):
     """Realiza peticiones HTTP seguras al Web Service REST de Pepito Rico SaaS midiendo latencia."""
+    if not PEPITO_API_KEY:
+        return 500, {"message": "PEPITO_API_KEY no configurada en variables de entorno"}, 0.0
+
     url = f"{PEPITO_API_URL}{endpoint_suffix}"
     headers = {
         "x-api-key": PEPITO_API_KEY,
