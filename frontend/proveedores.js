@@ -485,15 +485,17 @@ const ProveedoresModule = {
             }
 
             const data = await res.json();
+            const productosCat = Array.isArray(data) ? data : (data.productos || []);
+            const provInfo = data.proveedor || this.listaProveedoresCache.find(p => p.id_proveedor === idProveedor);
 
-            if (headerInfo && data.proveedor) {
+            if (headerInfo && provInfo) {
                 headerInfo.innerHTML = `
-                    <div style="font-size: 1.1rem; font-weight: 700; color: #0f172a;">${data.proveedor.razon_social}</div>
+                    <div style="font-size: 1.1rem; font-weight: 700; color: #0f172a;">${provInfo.razon_social}</div>
                     <div style="font-size: 0.85rem; color: #64748b; display: flex; gap: 14px; margin-top: 4px; align-items: center;">
-                        <span><strong>RUC:</strong> ${data.proveedor.ruc}</span>
-                        <span><strong>Contacto:</strong> ${data.proveedor.nombre_contacto || '---'}</span>
+                        <span><strong>RUC:</strong> ${provInfo.ruc}</span>
+                        <span><strong>Contacto:</strong> ${provInfo.nombre_contacto || '---'}</span>
                         <span style="background: #e0f2fe; color: #0369a1; padding: 2px 10px; border-radius: 6px; font-weight: 700; font-size: 0.8rem;">
-                            <i class="ph ph-map-pin"></i> Sede: ${data.proveedor.sede_nombre || 'General'}
+                            <i class="ph ph-map-pin"></i> Sede: ${provInfo.sede_nombre || 'General'}
                         </span>
                     </div>
                 `;
@@ -501,11 +503,11 @@ const ProveedoresModule = {
 
             const badgeTotal = document.getElementById('catalogo-badge-total');
             const footerContador = document.getElementById('catalogo-contador-footer');
-            const cantProds = (data.productos || []).length;
+            const cantProds = productosCat.length;
             if (badgeTotal) badgeTotal.textContent = `${cantProds} producto${cantProds !== 1 ? 's' : ''}`;
             if (footerContador) footerContador.textContent = `${cantProds} producto${cantProds !== 1 ? 's' : ''}`;
 
-            if (!data.productos || data.productos.length === 0) {
+            if (cantProds === 0) {
                 tbody.innerHTML = `
                     <tr>
                         <td colspan="4" style="text-align: center; padding: 30px; color: #94a3b8; font-style: italic;">
@@ -518,29 +520,34 @@ const ProveedoresModule = {
             }
 
             tbody.innerHTML = '';
-            data.productos.forEach(it => {
+            productosCat.forEach(it => {
+                const nomProd = it.nombre_producto || it.nombre || 'Producto';
+                const precioVal = parseFloat(it.precio_pactado ?? it.precio_compra ?? 0);
+                const subInfo = it.categoria ? `${it.categoria}${it.subcategoria ? ' • ' + it.subcategoria : ''}` : `Plazo entrega: ${it.plazo_entrega_dias || 1} día(s)`;
+                const safeNom = nomProd.replace(/'/g, "\\'");
+
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td>
-                        <span style="font-family: monospace; font-weight: 700; color: #1e293b;">${it.codigo_producto}</span>
+                        <span style="font-family: monospace; font-weight: 700; color: #1e293b;">${it.codigo_producto || '---'}</span>
                     </td>
                     <td>
-                        <div style="font-weight: 600; color: #1e293b;">${it.nombre}</div>
-                        <div style="font-size: 0.76rem; color: #64748b;">${it.categoria} ${it.subcategoria ? '• ' + it.subcategoria : ''}</div>
+                        <div style="font-weight: 600; color: #1e293b;">${nomProd}</div>
+                        <div style="font-size: 0.76rem; color: #64748b;">${subInfo}</div>
                     </td>
                     <td style="text-align: right;">
                         <span style="font-weight: 700; color: #059669; font-size: 0.95rem;">
-                            S/. ${parseFloat(it.precio_compra).toFixed(2)}
+                            S/. ${precioVal.toFixed(2)}
                         </span>
                     </td>
                     <td style="text-align: center;">
                         <div style="display: inline-flex; gap: 6px;">
-                            <button onclick="cambiarPrecioItemCatalogo(${it.id_producto}, '${it.nombre.replace(/'/g, "\\'")}', ${it.precio_compra})" 
+                            <button onclick="cambiarPrecioItemCatalogo(${it.id_producto}, '${safeNom}', ${precioVal})" 
                                     title="Actualizar Precio de Compra" 
                                     style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #334155; padding: 5px 9px; border-radius: 6px; cursor: pointer;">
                                 <i class="ph-bold ph-pencil-simple"></i>
                             </button>
-                            <button onclick="desvincularProductoCatalogo(${it.id_producto}, '${it.nombre.replace(/'/g, "\\'")}')" 
+                            <button onclick="desvincularProductoCatalogo(${it.id_producto}, '${safeNom}')" 
                                     title="Desvincular del Proveedor" 
                                     style="background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; padding: 5px 9px; border-radius: 6px; cursor: pointer;">
                                 <i class="ph-bold ph-trash"></i>

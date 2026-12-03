@@ -588,6 +588,16 @@ async function abrirMonitorApiClientes() {
     await cargarAuditoriaApis();
 }
 
+async function abrirMonitorSunat() {
+    if (typeof openModal === 'function') {
+        openModal('modal-monitor-api');
+    } else {
+        const m = document.getElementById('modal-monitor-api');
+        if (m) m.classList.add('active');
+    }
+    cambiarApiMonitor('SUNAT_FACTURACION');
+}
+
 async function cargarAuditoriaApis() {
     const tbody = document.getElementById('api-mon-tbody');
     if (tbody) {
@@ -648,5 +658,6 @@ async function cargarAuditoriaApis() {
 window.setFiltroOrigenClientes = setFiltroOrigenClientes;
 window.sincronizarMasivoRedAliada = sincronizarMasivoRedAliada;
 window.abrirMonitorApiClientes = abrirMonitorApiClientes;
+window.abrirMonitorSunat = abrirMonitorSunat;
 window.cambiarApiMonitor = cambiarApiMonitor;
 window.cargarAuditoriaApis = cargarAuditoriaApis;
