@@ -61,6 +61,37 @@ def get_users():
         return jsonify({"error": f"Error al listar usuarios: {str(e)}"}), 500
 
 
+# Obtener perfil de un usuario por ID mediante Función Almacenada fn_listar_usuarios
+@users_bp.route("/api/users/<int:user_id>", methods=["GET"])
+def get_user_by_id(user_id):
+    db = get_db()
+    try:
+        rows = db.execute(text("SELECT * FROM fn_listar_usuarios()")).fetchall()
+        for u in rows:
+            if u.id_usuario == user_id:
+                roles = list(u.roles) if u.roles else ["Vendedor"]
+                primary_role = roles[0] if roles else "Vendedor"
+                return jsonify({
+                    "id": u.id_usuario,
+                    "first_name": u.nombres or "",
+                    "last_name": u.apellidos or "",
+                    "username": u.nombre_usuario or "",
+                    "email": u.correo_electronico or "",
+                    "phone": u.celular or "",
+                    "dni": u.dni or "",
+                    "role": primary_role,
+                    "roles": roles,
+                    "gender": u.genero or "",
+                    "id_sede": u.id_sede,
+                    "location": u.sede_nombre or "Sin sede",
+                    "last_access": u.ultimo_acceso or "Nunca",
+                    "is_active": u.estado_registro
+                }), 200
+        return jsonify({"error": "Usuario no encontrado"}), 404
+    except Exception as e:
+        return jsonify({"error": f"Error al obtener perfil de usuario: {str(e)}"}), 500
+
+
 # Creación de usuario mediante Stored Procedure sp_guardar_usuario
 @users_bp.route("/api/users", methods=["POST"])
 def create_user():
